@@ -1,0 +1,9 @@
+# built files
+android/build/
+*.apk
+*.idsig
+# never publish: whoever has this can sign updates for the installed app
+*.jks
+*.keystore
+.DS_Store
+node_modules/

@@ -1,0 +1,28 @@
+package pt.display.tablet;
+import android.content.*;import android.graphics.*;import android.net.Uri;import android.os.*;import android.util.Log;import android.view.*;import java.io.*;import java.net.*;
+/** Test builds only: lets the developer's computer on the same Wi-Fi see and tap this app, and nothing outside it. Normal builds have no link.txt, so this never starts. */
+final class Link extends Thread{
+ private static Link one;static volatile Main app;private final String base;private final Context c;private final Handler ui=new Handler(Looper.getMainLooper());
+ static void start(Main m){app=m;if(one!=null)return;try(BufferedReader r=new BufferedReader(new InputStreamReader(m.getAssets().open("link.txt")))){one=new Link(m.getApplicationContext(),r.readLine().trim());one.start();}catch(IOException e){/* normal build */}}
+ private Link(Context c,String b){super("link");this.c=c;base=b;setDaemon(true);}
+ @Override public void run(){for(;;){try{String s=new String(http("next",null,null),"UTF-8").trim();if(s.isEmpty())continue;String[] p=s.split(" ",3);byte[] out;String type="text/plain; charset=utf-8";
+   try{switch(p[1]){case"log":out=log();break;case"shot":out=shot();type="image/jpeg";break;case"update":out=update();break;case"mail":out=Mail.probe(c).getBytes("UTF-8");break;default:out=onUi(p[1],p.length>2?p[2]:"").getBytes("UTF-8");}}catch(Throwable e){out=Log.getStackTraceString(e).getBytes("UTF-8");type="text/plain";}
+   http("r/"+p[0],out,type);}catch(Exception e){SystemClock.sleep(3000);}}}
+ private byte[] http(String path,byte[] body,String type)throws IOException{HttpURLConnection h=(HttpURLConnection)new URL(base+"/"+path).openConnection();try{h.setConnectTimeout(6000);h.setReadTimeout(30000);if(body!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type",type);h.setFixedLengthStreamingMode(body.length);try(OutputStream o=h.getOutputStream()){o.write(body);}}if(h.getResponseCode()!=200)throw new IOException("HTTP "+h.getResponseCode());return all(h.getInputStream());}finally{h.disconnect();}}
+ private static byte[] all(InputStream in)throws IOException{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[8192];for(int n;(n=in.read(b))>0;)o.write(b,0,n);in.close();return o.toByteArray();}
+ private static byte[] log()throws IOException{return all(new ProcessBuilder("logcat","-d","-v","time","-t","400").redirectErrorStream(true).start().getInputStream());}
+ private interface Job{Object run()throws Exception;}
+ private Object main(final Job j)throws Exception{final Object[] r=new Object[2];final java.util.concurrent.CountDownLatch l=new java.util.concurrent.CountDownLatch(1);ui.post(()->{try{r[0]=j.run();}catch(Exception e){r[1]=e;}l.countDown();});if(!l.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("app busy for 10 s");if(r[1]!=null)throw (Exception)r[1];return r[0];}
+ private byte[] shot()throws Exception{Bitmap b=(Bitmap)main(()->{View v=app.root;if(app.hidden())throw new IOException("email settings are open: not shown");Bitmap q=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);Canvas k=new Canvas(q);v.draw(k);return q;});ByteArrayOutputStream o=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,90,o);b.recycle();return o.toByteArray();}
+ private void touch(int a,long t0,float x,float y){MotionEvent e=MotionEvent.obtain(t0,SystemClock.uptimeMillis(),a,x*app.k,y*app.k,0);app.dispatchTouchEvent(e);e.recycle();}
+ private String onUi(String v,String a)throws Exception{String[] n=a.split(" ");switch(v){
+  case"tap":{float x=Float.parseFloat(n[0]),y=Float.parseFloat(n[1]);long t=SystemClock.uptimeMillis();main(()->{touch(0,t,x,y);return 0;});SystemClock.sleep(60);main(()->{touch(1,t,x,y);return 0;});return"ok";}
+  case"swipe":{float[] f=new float[4];for(int i=0;i<4;i++)f[i]=Float.parseFloat(n[i]);long t=SystemClock.uptimeMillis();main(()->{touch(0,t,f[0],f[1]);return 0;});for(int i=1;i<=6;i++){final float q=i/6f;SystemClock.sleep(25);main(()->{touch(2,t,f[0]+(f[2]-f[0])*q,f[1]+(f[3]-f[1])*q);return 0;});}main(()->{touch(1,t,f[2],f[3]);return 0;});return"ok";}
+  case"type":main(()->{app.in.setText(a);return 0;});return"ok";
+  case"away":Watch.seen=SystemClock.elapsedRealtime()-4*Watch.IDLE;return"ok";
+  case"info":{Debug.MemoryInfo m=new Debug.MemoryInfo();Debug.getMemoryInfo(m);PowerManager pm=(PowerManager)c.getSystemService(Context.POWER_SERVICE);return Build.MODEL+" Android "+Build.VERSION.RELEASE+", app memory "+m.getTotalPss()/1024+" MB, screen on="+pm.isScreenOn()+", camera="+Watch.ok+", last movement "+(SystemClock.elapsedRealtime()-Watch.seen)/1000+" s ago, screen timeout "+android.provider.Settings.System.getInt(c.getContentResolver(),"screen_off_timeout",-1)/1000+" s, clock "+new java.util.Date();}
+  default:return"unknown command";}}
+ /** Fetches the newer version; the tablet then asks its owner whether to install it. */
+ private byte[] update()throws Exception{URL u=new URL(base);HttpURLConnection h=(HttpURLConnection)new URL("http",u.getHost(),u.getPort(),"/display.apk").openConnection();File d=c.getExternalFilesDir(null);File[] old=d.listFiles();if(old!=null)for(File x:old)if(x.getName().startsWith("update")&&System.currentTimeMillis()-x.lastModified()>3600000L)x.delete();File f=new File(d,"update"+System.currentTimeMillis()+".apk");try(InputStream in=h.getInputStream();OutputStream o=new FileOutputStream(f)){byte[] b=new byte[65536];for(int n;(n=in.read(b))>0;)o.write(b,0,n);}
+  c.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(f),"application/vnd.android.package-archive").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));return("asked to install "+f.length()+" bytes").getBytes();}
+}
